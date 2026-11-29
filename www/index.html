@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="fi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0f172a" />
+  <title>Talvikunnossapito</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #f8fafc; overflow: hidden; }
+    .topbar {
+      position: fixed; top: 10px; left: 10px; right: 10px; z-index: 1000;
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between;
+      background: rgba(15, 23, 42, 0.92); backdrop-filter: blur(8px);
+      padding: 10px 12px; border-radius: 14px; border: 1px solid rgba(255,255,255,0.12);
+    }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    select, input, button.small {
+      background: #1e293b; color: #f8fafc; border: 1px solid #334155;
+      border-radius: 10px; padding: 8px 10px; font-size: 14px;
+    }
+    button.small.active { background: #2563eb; border-color: #3b82f6; font-weight: 600; }
+    .badge { font-size: 12px; padding: 5px 9px; border-radius: 999px; background: #1e293b; border: 1px solid #334155; }
+    .ok { border-color: #16a34a; color: #86efac; }
+    .warn { border-color: #d97706; color: #fcd34d; }
+    .controls {
+      position: fixed; bottom: 14px; left: 10px; right: 10px; z-index: 1000;
+      display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+      background: rgba(15, 23, 42, 0.94); backdrop-filter: blur(8px);
+      padding: 12px; border-radius: 16px; border: 1px solid rgba(255,255,255,0.12);
+    }
+    .btn-main {
+      border: none; border-radius: 12px; padding: 16px 12px; font-size: 17px; font-weight: 700;
+      color: #fff; cursor: pointer; touch-action: manipulation;
+    }
+    .btn-auraus { background: #2563eb; }
+    .btn-hiekoitus { background: #ea580c; }
+    .btn-stop { grid-column: 1 / -1; background: #dc2626; padding: 15px; font-size: 17px; }
+    .status-bar { grid-column: 1 / -1; font-size: 13px; color: #cbd5e1; display: flex; justify-content: space-between; align-items: center; }
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(2, 6, 23, 0.75); z-index: 2000;
+      display: none; align-items: center; justify-content: center; padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 100%; max-width: 420px; background: #0f172a; border: 1px solid #334155;
+      border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 12px;
+    }
+    .modal label { font-size: 13px; color: #cbd5e1; display: flex; flex-direction: column; gap: 5px; }
+    .btn-danger { background: #991b1b; color: #fff; border: none; border-radius: 10px; padding: 10px; font-weight: 600; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+
+  <div class="topbar">
+    <div class="row">
+      <select id="driverSelect" aria-label="Kuskin valinta"></select>
+      <span id="syncBadge" class="badge warn">Paikallinen tila</span>
+    </div>
+    <div class="row">
+      <button id="demoBtn" class="small" type="button">Simuloi ajoa</button>
+      <button id="settingsBtn" class="small" type="button">Asetukset</button>
+    </div>
+  </div>
+
+  <div class="controls">
+    <div class="status-bar">
+      <span id="workStatus">Valmiina</span>
+      <span id="pointCount">Pisteitä: 0</span>
+    </div>
+    <button id="startAurausBtn" class="btn-main btn-auraus" type="button">Aloita auraus</button>
+    <button id="startHiekoitusBtn" class="btn-main btn-hiekoitus" type="button">Aloita hiekoitus</button>
+    <button id="stopBtn" class="btn-main btn-stop" type="button" style="display:none;">Lopeta työ</button>
+  </div>
+
+  <div id="settingsModal" class="modal-backdrop">
+    <div class="modal">
+      <h3 style="margin:0;">Asetukset ja tiimi</h3>
+      <label>
+        Tiimikoodi (kaikilla 4 sama)
+        <input id="teamCodeInput" type="text" />
+      </label>
+      <label>
+        Kuljettaja 1
+        <input id="name0" type="text" />
+      </label>
+      <label>
+        Kuljettaja 2
+        <input id="name1" type="text" />
+      </label>
+      <label>
+        Kuljettaja 3
+        <input id="name2" type="text" />
+      </label>
+      <label>
+        Kuljettaja 4
+        <input id="name3" type="text" />
+      </label>
+      <div class="row" style="justify-content:space-between; margin-top:4px;">
+        <button id="clearRoutesBtn" class="btn-danger" type="button">Tyhjennä tiimin reitit</button>
+        <div class="row">
+          <button id="closeModalBtn" class="small" type="button">Sulje</button>
+          <button id="saveSettingsBtn" class="small active" type="button">Tallenna</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+    import {
+      getFirestore, collection, doc, setDoc, deleteDoc, onSnapshot, getDocs
+    } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+    const OMA_FIREBASE_CONFIG = {
+      apiKey: "AIzaSyCk5kqNQTCYNENThCloruAHs2JLYvY9gtM",
+      authDomain: "talvikunnoissapito.firebaseapp.com",
+      projectId: "talvikunnoissapito",
+      storageBucket: "talvikunnoissapito.firebasestorage.app",
+      messagingSenderId: "601874342165",
+      appId: "1:601874342165:web:b28737046bfea71c70091c",
+      measurementId: "G-HHKGQ076L1"
+    };
+
+    const STORAGE_KEY = "talvikunnossapito_v1";
+    const defaultState = {
+      teamCode: "TALVI-2026",
+      currentDriver: 0,
+      drivers: ["Kuskit 1", "Kuskit 2", "Kuskit 3", "Kuskit 4"],
+      routes: [],
+      pendingQueue: []
+    };
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return structuredClone(defaultState);
+        const parsed = JSON.parse(raw);
+        return {
+          ...structuredClone(defaultState),
+          ...parsed,
+          drivers: Array.isArray(parsed.drivers) && parsed.drivers.length === 4 ? parsed.drivers : defaultState.drivers,
+          routes: Array.isArray(parsed.routes) ? parsed.routes : [],
+          pendingQueue: Array.isArray(parsed.pendingQueue) ? parsed.pendingQueue : []
+        };
+      } catch {
+        return structuredClone(defaultState);
+      }
+    }
+
+    let state = loadState();
+    function saveState() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    }
+
+    const map = L.map("map").setView([62.2426, 25.7473], 13);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: "© OpenStreetMap"
+    }).addTo(map);
+
+    const routeLayers = new Map();
+    const driverMarkers = new Map();
+    let activeRoute = null;
+    let watchId = null;
+    let demoTimer = null;
+    let demoCoord = [62.2426, 25.7473];
+    let wakeLock = null;
+    let db = null;
+    let cloudConnected = false;
+    let unsubscribeRoutes = null;
+    let unsubscribeTeam = null;
+
+    const driverSelect = document.getElementById("driverSelect");
+    const syncBadge = document.getElementById("syncBadge");
+    const workStatus = document.getElementById("workStatus");
+    const pointCount = document.getElementById("pointCount");
+    const startAurausBtn = document.getElementById("startAurausBtn");
+    const startHiekoitusBtn = document.getElementById("startHiekoitusBtn");
+    const stopBtn = document.getElementById("stopBtn");
+    const demoBtn = document.getElementById("demoBtn");
+    const settingsBtn = document.getElementById("settingsBtn");
+    const settingsModal = document.getElementById("settingsModal");
+
+    function renderDriverSelect() {
+      driverSelect.innerHTML = "";
+      state.drivers.forEach((name, idx) => {
+        const opt = document.createElement("option");
+        opt.value = String(idx);
+        opt.textContent = name || `Kuskit ${idx + 1}`;
+        if (idx === state.currentDriver) opt.selected = true;
+        driverSelect.appendChild(opt);
+      });
+    }
+
+    function setSyncBadge(ok, text) {
+      syncBadge.textContent = text;
+      syncBadge.className = `badge ${ok ? "ok" : "warn"}`;
+    }
+
+    function renderRoutes() {
+      routeLayers.forEach((layer) => map.removeLayer(layer));
+      routeLayers.clear();
+
+      const allRoutes = activeRoute ? [...state.routes, activeRoute] : state.routes;
+      for (const r of allRoutes) {
+        if (!Array.isArray(r.points) || r.points.length === 0) continue;
+        const isHiekoitus = r.mode === "hiekoitus";
+        const polyline = L.polyline(r.points, {
+          color: isHiekoitus ? "#f97316" : "#3b82f6",
+          weight: 5,
+          opacity: 0.9,
+          dashArray: isHiekoitus ? "10 8" : null
+        }).addTo(map);
+
+        const driverName = state.drivers[r.driverIndex] || `Kuskit ${(r.driverIndex || 0) + 1}`;
+        const label = isHiekoitus ? "Hiekoitus" : "Auraus";
+        const timeStr = r.startedAt ? new Date(r.startedAt).toLocaleTimeString("fi-FI", { hour: "2-digit", minute: "2-digit" }) : "";
+
+        const popupDiv = document.createElement("div");
+        popupDiv.innerHTML = `<strong>${label}</strong><br>Tekijä: ${driverName}<br>Kellonaika: ${timeStr}<br>Pisteitä: ${r.points.length}`;
+        if (r.id && (!activeRoute || r.id !== activeRoute.id)) {
+          const delBtn = document.createElement("button");
+          delBtn.textContent = "Poista tämä reitti";
+          delBtn.style.marginTop = "8px";
+          delBtn.style.padding = "5px 8px";
+          delBtn.style.cursor = "pointer";
+          delBtn.onclick = async () => {
+            state.routes = state.routes.filter((item) => item.id !== r.id);
+            saveState();
+            renderRoutes();
+            if (cloudConnected && db) {
+              try {
+                await deleteDoc(doc(db, "teams", state.teamCode, "routes", r.id));
+              } catch {}
+            }
+          };
+          popupDiv.appendChild(document.createElement("br"));
+          popupDiv.appendChild(delBtn);
+        }
+        polyline.bindPopup(popupDiv);
+        routeLayers.set(r.id || "active", polyline);
+      }
+    }
+
+    function updateDriverMarker(driverIndex, latlng, labelText) {
+      let marker = driverMarkers.get(driverIndex);
+      if (!marker) {
+        marker = L.circleMarker(latlng, {
+          radius: 8,
+          fillColor: "#22c55e",
+          color: "#ffffff",
+          weight: 2,
+          opacity: 1,
+          fillOpacity: 0.95
+        }).addTo(map);
+        driverMarkers.set(driverIndex, marker);
+      } else {
+        marker.setLatLng(latlng);
+      }
+      marker.bindTooltip(labelText || (state.drivers[driverIndex] || `Kuskit ${driverIndex + 1}`));
+    }
+
+    async function requestWakeLock() {
+      try {
+        if ("wakeLock" in navigator && !wakeLock) {
+          wakeLock = await navigator.wakeLock.request("screen");
+        }
+      } catch {}
+    }
+
+    async function releaseWakeLock() {
+      try {
+        if (wakeLock) {
+          await wakeLock.release();
+          wakeLock = null;
+        }
+      } catch {}
+    }
+
+    async function pushRouteToCloud(route) {
+      if (!cloudConnected || !db) {
+        state.pendingQueue.push(route);
+        saveState();
+        return;
+      }
+      try {
+        await setDoc(doc(db, "teams", state.teamCode, "routes", route.id), route);
+      } catch {
+        state.pendingQueue.push(route);
+        saveState();
+      }
+    }
+
+    async function flushPendingQueue() {
+      if (!cloudConnected || !db || state.pendingQueue.length === 0) return;
+      const remaining = [];
+      for (const item of state.pendingQueue) {
+        try {
+          await setDoc(doc(db, "teams", state.teamCode, "routes", item.id), item);
+        } catch {
+          remaining.push(item);
+        }
+      }
+      state.pendingQueue = remaining;
+      saveState();
+    }
+
+    async function publishLocation(latlng) {
+      updateDriverMarker(state.currentDriver, latlng);
+      if (!cloudConnected || !db) return;
+      try {
+        await setDoc(doc(db, "teams", state.teamCode, "locations", String(state.currentDriver)), {
+          driverIndex: state.currentDriver,
+          name: state.drivers[state.currentDriver] || `Kuskit ${state.currentDriver + 1}`,
+          lat: latlng[0],
+          lng: latlng[1],
+          updatedAt: Date.now()
+        });
+      } catch {}
+    }
+
+    function addPoint(lat, lng) {
+      const pt = [Number(lat.toFixed(6)), Number(lng.toFixed(6))];
+      if (activeRoute) {
+        activeRoute.points.push(pt);
+        pointCount.textContent = `Pisteitä: ${activeRoute.points.length}`;
+        renderRoutes();
+      }
+      publishLocation(pt);
+      if (!activeRoute) {
+        map.panTo(pt, { animate: true });
+      }
+    }
+
+    function stopTracking() {
+      if (watchId !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(watchId);
+        watchId = null;
+      }
+      if (demoTimer !== null) {
+        clearInterval(demoTimer);
+        demoTimer = null;
+      }
+      releaseWakeLock();
+
+      if (activeRoute) {
+        const finished = { ...activeRoute, endedAt: Date.now() };
+        activeRoute = null;
+        if (finished.points.length > 0) {
+          state.routes.push(finished);
+          saveState();
+          pushRouteToCloud(finished);
+        }
+      }
+
+      startAurausBtn.style.display = "";
+      startHiekoitusBtn.style.display = "";
+      stopBtn.style.display = "none";
+      workStatus.textContent = "Valmiina";
+      pointCount.textContent = "Pisteitä: 0";
+      renderRoutes();
+    }
+
+    function startTracking(mode) {
+      stopTracking();
+      requestWakeLock();
+
+      activeRoute = {
+        id: `r_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        mode,
+        driverIndex: state.currentDriver,
+        startedAt: Date.now(),
+        points: []
+      };
+
+      startAurausBtn.style.display = "none";
+      startHiekoitusBtn.style.display = "none";
+      stopBtn.style.display = "";
+      workStatus.textContent = mode === "hiekoitus" ? "Hiekoitus käynnissä..." : "Auraus käynnissä...";
+      pointCount.textContent = "Pisteitä: 0";
+
+      if (demoBtn.classList.contains("active")) {
+        addPoint(demoCoord[0], demoCoord[1]);
+        map.setView(demoCoord, 15);
+        demoTimer = setInterval(() => {
+          demoCoord = [
+            demoCoord[0] + (Math.random() - 0.45) * 0.0012,
+            demoCoord[1] + (Math.random() - 0.45) * 0.0015
+          ];
+          addPoint(demoCoord[0], demoCoord[1]);
+          map.panTo(demoCoord, { animate: true });
+        }, 1500);
+        return;
+      }
+
+      if (!navigator.geolocation) {
+        workStatus.textContent = "GPS ei käytettävissä tässä selaimessa";
+        return;
+      }
+
+      watchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          const { latitude, longitude } = pos.coords;
+          if (!activeRoute || activeRoute.points.length === 0) {
+            map.setView([latitude, longitude], 15);
+          }
+          addPoint(latitude, longitude);
+        },
+        (err) => {
+          workStatus.textContent = `Sijaintivirhe: ${err.message}`;
+        },
+        { enableHighAccuracy: true, maximumAge: 2000, timeout: 15000 }
+      );
+    }
+
+    function bindCloudListeners() {
+      if (unsubscribeRoutes) unsubscribeRoutes();
+      if (unsubscribeTeam) unsubscribeTeam();
+      if (!cloudConnected || !db) return;
+
+      const routesRef = collection(db, "teams", state.teamCode, "routes");
+      unsubscribeRoutes = onSnapshot(routesRef, (snap) => {
+        const cloudRoutes = [];
+        snap.forEach((d) => cloudRoutes.push({ id: d.id, ...d.data() }));
+        state.routes = cloudRoutes;
+        saveState();
+        renderRoutes();
+      });
+
+      const metaRef = doc(db, "teams", state.teamCode, "meta", "info");
+      unsubscribeTeam = onSnapshot(metaRef, (snap) => {
+        if (snap.exists()) {
+          const data = snap.data();
+          if (Array.isArray(data.drivers) && data.drivers.length === 4) {
+            state.drivers = data.drivers;
+            saveState();
+            renderDriverSelect();
+            renderRoutes();
+          }
+        }
+      });
+
+      const locRef = collection(db, "teams", state.teamCode, "locations");
+      onSnapshot(locRef, (snap) => {
+        snap.forEach((d) => {
+          const loc = d.data();
+          if (typeof loc.lat === "number" && typeof loc.lng === "number") {
+            updateDriverMarker(loc.driverIndex || 0, [loc.lat, loc.lng], loc.name);
+          }
+        });
+      });
+    }
+
+    async function initCloud() {
+      if (!OMA_FIREBASE_CONFIG.apiKey || !OMA_FIREBASE_CONFIG.projectId) {
+        setSyncBadge(false, "Paikallinen tila");
+        return;
+      }
+      try {
+        const app = initializeApp(OMA_FIREBASE_CONFIG);
+        const auth = getAuth(app);
+        await signInAnonymously(auth);
+        db = getFirestore(app);
+        cloudConnected = true;
+        setSyncBadge(true, `Pilvi: ${state.teamCode}`);
+        await flushPendingQueue();
+        bindCloudListeners();
+      } catch {
+        cloudConnected = false;
+        setSyncBadge(false, "Yhteyskatkos / offline");
+      }
+    }
+
+    driverSelect.addEventListener("change", () => {
+      state.currentDriver = Number(driverSelect.value) || 0;
+      saveState();
+    });
+
+    demoBtn.addEventListener("click", () => {
+      demoBtn.classList.toggle("active");
+    });
+
+    startAurausBtn.addEventListener("click", () => startTracking("auraus"));
+    startHiekoitusBtn.addEventListener("click", () => startTracking("hiekoitus"));
+    stopBtn.addEventListener("click", stopTracking);
+
+    settingsBtn.addEventListener("click", () => {
+      document.getElementById("teamCodeInput").value = state.teamCode;
+      state.drivers.forEach((n, i) => {
+        document.getElementById(`name${i}`).value = n;
+      });
+      settingsModal.classList.add("open");
+    });
+
+    document.getElementById("closeModalBtn").addEventListener("click", () => {
+      settingsModal.classList.remove("open");
+    });
+
+    document.getElementById("saveSettingsBtn").addEventListener("click", async () => {
+      const newCode = (document.getElementById("teamCodeInput").value || "").trim().toUpperCase() || "TALVI-2026";
+      const newDrivers = [0, 1, 2, 3].map((i) => {
+        const val = document.getElementById(`name${i}`).value.trim();
+        return val || `Kuskit ${i + 1}`;
+      });
+      state.teamCode = newCode;
+      state.drivers = newDrivers;
+      saveState();
+      renderDriverSelect();
+      renderRoutes();
+      settingsModal.classList.remove("open");
+
+      if (cloudConnected && db) {
+        setSyncBadge(true, `Pilvi: ${state.teamCode}`);
+        try {
+          await setDoc(doc(db, "teams", state.teamCode, "meta", "info"), { drivers: state.drivers }, { merge: true });
+        } catch {}
+        bindCloudListeners();
+      }
+    });
+
+    document.getElementById("clearRoutesBtn").addEventListener("click", async () => {
+      state.routes = [];
+      saveState();
+      renderRoutes();
+      if (cloudConnected && db) {
+        try {
+          const snap = await getDocs(collection(db, "teams", state.teamCode, "routes"));
+          await Promise.all(snap.docs.map((d) => deleteDoc(d.ref)));
+        } catch {}
+      }
+      settingsModal.classList.remove("open");
+    });
+
+    renderDriverSelect();
+    renderRoutes();
+    initCloud();
+  </script>
+</body>
+</html>
